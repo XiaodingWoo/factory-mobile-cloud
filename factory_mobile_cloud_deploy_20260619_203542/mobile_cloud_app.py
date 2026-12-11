@@ -4,6 +4,7 @@ import os
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from html import escape
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 import streamlit.components.v1 as components
 from postgrest.types import ReturnMethod
+from mobile_security import create_stock_request, read_snapshot
 
 from mobile_cloud_config import (
     MobileCloudSettings,
@@ -82,6 +84,7 @@ PARAMETER_PHOTO_MAX_FILE_MB = int(os.getenv("PARAMETER_PHOTO_MAX_FILE_MB", "8"))
 HANDOVER_SESSION_PARAM = "employee_session"
 HANDOVER_SESSION_STORAGE_KEY = "factory_mis_employee_session"
 HANDOVER_AUTH_SESSION_HOURS = 8
+SQLITE_RELEASE_NONCORE_WRITES_ENABLED = False
 HANDOVER_VISIBLE_SHIFT_COUNT = 2
 HANDOVER_PRIORITY_OPTIONS = ["NORMAL", "ATTENTION", "URGENT"]
 HANDOVER_TIMEZONE = ZoneInfo("Australia/Perth")
@@ -185,20 +188,9 @@ def is_missing_column_error(exc: Exception, column: str) -> bool:
     return column_text in text and any(marker in text for marker in missing_markers)
 
 
-@st.cache_data(ttl=300)
 def check_supabase_machine_schema(settings: MobileCloudSettings) -> None:
-    client = mobile_cloud_client(settings)
-    missing: list[str] = []
-    for column in MACHINE_REQUIRED_COLUMNS:
-        try:
-            client.table("mobile_public_machines").select(column).limit(1).execute()
-        except Exception as exc:
-            if is_missing_column_error(exc, column):
-                missing.append(column)
-                continue
-            raise
-    if missing:
-        raise SupabaseMachineSchemaError(missing)
+    # The protected RPC validates the snapshot contract without anonymous probes.
+    load_machines(settings)
 
 
 def inject_css() -> None:
@@ -1757,58 +1749,24 @@ def require_tech_manager_pin(settings: MobileCloudSettings) -> bool:
     return False
 
 
-@st.cache_data(ttl=60)
 def load_products(settings: MobileCloudSettings) -> list[dict]:
-    client = mobile_cloud_client(settings)
-    response = (
-        client.table("mobile_public_products")
-        .select("product_code,product_name,label,pallet_qty,search_text,is_active")
-        .eq("is_active", True)
-        .order("product_name")
-        .execute()
-    )
-    return response.data or []
+    return read_snapshot(mobile_cloud_client(settings), current_handover_token(), "products")
 
 
-@st.cache_data(ttl=30)
 def load_machines(settings: MobileCloudSettings) -> list[dict]:
-    client = mobile_cloud_client(settings)
-    response = (
-        client.table("mobile_public_machines")
-        .select("*")
-        .eq("is_active", True)
-        .order("machine_id")
-        .execute()
-    )
-    return response.data or []
+    return read_snapshot(mobile_cloud_client(settings), current_handover_token(), "machines")
 
 
-@st.cache_data(ttl=30)
 def load_production_items(settings: MobileCloudSettings) -> list[dict]:
-    client = mobile_cloud_client(settings)
-    response = (
-        client.table("mobile_public_production_items")
-        .select("*")
-        .eq("is_active", True)
-        .in_("status", ["Running", "Next", "Queued", "Planned"])
-        .order("machine_id")
-        .order("sequence")
-        .execute()
-    )
-    return response.data or []
+    return read_snapshot(mobile_cloud_client(settings), current_handover_token(), "production_items")
 
 
-@st.cache_data(ttl=60)
 def load_public_moulds(settings: MobileCloudSettings) -> list[dict]:
-    client = mobile_cloud_client(settings)
-    response = client.table("mobile_public_moulds").select("*").eq("is_active", True).order("mould_number").execute()
-    return response.data or []
+    return read_snapshot(mobile_cloud_client(settings), current_handover_token(), "moulds")
 
 
 def load_public_mould_machine_settings(settings: MobileCloudSettings) -> list[dict]:
-    client = mobile_cloud_client(settings)
-    response = client.table("mobile_public_mould_machine_settings").select("*").eq("is_active", True).execute()
-    return response.data or []
+    return read_snapshot(mobile_cloud_client(settings), current_handover_token(), "mould_machine_settings")
 
 
 def handover_device_id() -> str:
@@ -1987,6 +1945,9 @@ def clear_handover_login_state(clear_browser: bool = True) -> None:
         "handover_pending_reset",
     ]:
         st.session_state.pop(key, None)
+    for key in list(st.session_state):
+        if key.startswith("stock_"):
+            st.session_state.pop(key, None)
     handover_clear_query_token()
     if clear_browser:
         handover_sync_browser_session(clear=True)
@@ -2000,6 +1961,19 @@ def cloud_rpc(settings: MobileCloudSettings, function_name: str, params: dict[st
 
 def rpc_ok(payload: object) -> bool:
     return isinstance(payload, dict) and bool(payload.get("ok"))
+
+
+def logout_employee(settings: MobileCloudSettings) -> bool:
+    token = current_handover_token()
+    try:
+        payload = cloud_rpc(settings, "mobile_employee_logout", {"p_session_token": token})
+        if not rpc_ok(payload):
+            raise PermissionError("logout_not_confirmed")
+    except Exception:
+        st.error("Sign out was not confirmed. Please retry. / 未确认注销，请重试。")
+        return False
+    clear_handover_login_state(clear_browser=True)
+    return True
 
 
 def handover_current_session(settings: MobileCloudSettings) -> dict | None:
@@ -2174,10 +2148,6 @@ def render_handover_login(settings: MobileCloudSettings) -> None:
         f"/ 本手机登录一次，{HANDOVER_AUTH_SESSION_HOURS}小时内不用重复登录。"
     )
     st.caption("Cloud access requires an employee login. / 云端访问必须使用员工账号密码。")
-    st.caption(
-        "For super access, leave Employee ID blank, or use the same super password as both Employee ID and Password. "
-        "/ 超级密码登录时，员工ID可留空；如果必须输入ID，员工ID和密码填同一个超级密码。"
-    )
     with st.form("mobile_employee_login_form"):
         username = st.text_input("Employee ID / 员工ID", placeholder="Enter user name / 输入用户名")
         password = st.text_input("Password / 密码", type="password")
@@ -2241,6 +2211,11 @@ def render_handover_password_reset(settings: MobileCloudSettings, session: dict)
     if not rpc_ok(payload):
         st.error("Password reset failed. Use at least 4 characters. / 修改失败，密码至少4位。")
         return
+    if payload.get("reauthenticate") or payload.get("password_changed"):
+        clear_handover_login_state(clear_browser=True)
+        st.success("Password updated. Sign in again. / 密码已修改，请重新登录。")
+        st.rerun()
+        return
     st.session_state.pop("handover_pending_reset", None)
     st.session_state["handover_user"] = payload
     st.success("Password updated. / 密码已修改。")
@@ -2264,6 +2239,10 @@ def handover_auth_gate(
         f'<div class="handover-user-strip">Signed in as: {escape(str(session.get("display_name") or session.get("username") or "-"))}</div>',
         unsafe_allow_html=True,
     )
+    if st.button("Sign out / 注销", key="mobile_employee_sign_out"):
+        if logout_employee(settings):
+            st.rerun()
+        return None
     if session.get("must_change_password") or st.session_state.get("handover_pending_reset"):
         render_handover_password_reset(settings, session)
         return None
@@ -2471,12 +2450,14 @@ def production_change_request_id() -> str:
 
 def int_quantity(value: object) -> int:
     try:
-        number = int(value)
-    except (TypeError, ValueError) as exc:
+        number = Decimal(str(value))
+        if not number.is_finite() or number != number.to_integral_value():
+            raise ValueError("integer_quantity_required")
+    except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValueError(t("stock.custom")) from exc
-    if number <= 0:
+    if number <= 0 or number > 2147483647:
         raise ValueError(t("stock.pallet_missing"))
-    return number
+    return int(number)
 
 
 def product_label(product: dict) -> str:
@@ -2676,6 +2657,9 @@ def format_local_datetime(value: object) -> str:
 
 
 def submit_mould_change_request(settings: MobileCloudSettings, payload: dict[str, object]) -> bool:
+    if not SQLITE_RELEASE_NONCORE_WRITES_ENABLED:
+        st.warning("Cloud mould changes are unavailable in this release. / 本版本暂停云端模具修改。")
+        return False
     request_id = mould_change_request_id()
     if st.session_state.get("mould_change_last_submitted_id") == request_id:
         st.warning("This mould request was already submitted. It will not be duplicated.")
@@ -3054,7 +3038,9 @@ def _submit_stock_in_request(
         client = mobile_cloud_client(settings)
         product_code = str(selected_product.get("product_code") or "").strip()
         product_name = str(selected_product.get("product_name") or "").strip()
-        client.table("stock_in_requests").insert(
+        result = create_stock_request(
+            client,
+            current_handover_token(),
             {
                 "client_request_id": request_id,
                 "product_code": product_code or None,
@@ -3070,11 +3056,9 @@ def _submit_stock_in_request(
                 "qty": quantity,
                 "operator_name": operator,
                 "note": note.strip() or None,
-                "source": "mobile",
-                "status": "pending",
             },
-            returning=ReturnMethod.minimal,
-        ).execute()
+        )
+        operator = str(result.get("operator_name") or operator)
         st.session_state["stock_last_operator"] = operator
         st.session_state["stock_request_success"] = {
             "request_id": request_id,
@@ -3090,20 +3074,6 @@ def _submit_stock_in_request(
         st.session_state["stock_last_submitted_id"] = ""
         st.error(str(exc))
     except Exception as exc:
-        if duplicate_error(exc):
-            st.warning(t("stock.received"))
-            st.session_state["stock_last_operator"] = operator_name.strip()
-            st.session_state["stock_request_success"] = {
-                "request_id": request_id,
-                "product": selected_label,
-                "quantity": qty,
-                "request_type": request_type_label(mode),
-                "operator": operator_name.strip(),
-                "submitted_at": now_display(),
-                "status": "pending",
-            }
-            st.rerun()
-            return
         st.session_state["stock_last_submitted_id"] = ""
         st.error(t("stock.failed"))
 
@@ -3554,6 +3524,9 @@ def production_item_card(item: dict, moulds_by_number: dict[str, dict] | None = 
 
 
 def report_production_change_form(settings: MobileCloudSettings, machine: dict) -> None:
+    if not SQLITE_RELEASE_NONCORE_WRITES_ENABLED:
+        st.warning("Cloud production changes are unavailable in this release. / 本版本暂停云端生产变更。")
+        return
     st.subheader("Report Production Change / 报告生产变更")
     st.info("Mobile users only submit a request. The official production plan will not change until an admin reviews and applies it.")
     success = st.session_state.get("production_change_success")
@@ -3964,6 +3937,9 @@ def upload_parameter_photo(client, machine_id: str, client_request_id: str, kind
 
 
 def parameter_photo_upload_page(settings: MobileCloudSettings) -> None:
+    if not SQLITE_RELEASE_NONCORE_WRITES_ENABLED:
+        st.warning("Cloud photo submissions are unavailable in this release. / 本版本暂停云端照片提交。")
+        return
     st.title("Upload Parameter Adjustment / 上传参数调整")
     requested_machine_id = query_value("machine_id", "").strip()
     try:
@@ -4066,7 +4042,17 @@ def parameter_photo_upload_page(settings: MobileCloudSettings) -> None:
 def machine_status_page(settings: MobileCloudSettings) -> None:
     st.title(t("machine.title"))
     try:
-        check_supabase_machine_schema(settings)
+        session = handover_current_session(settings)
+    except Exception as exc:
+        show_supabase_diagnostic("Employee session check failed. / 员工登录状态检查失败。", exc)
+        return
+    if not session:
+        render_handover_login(settings)
+        return
+    if session.get("must_change_password") or st.session_state.get("handover_pending_reset"):
+        render_handover_password_reset(settings, session)
+        return
+    try:
         machines = load_machines(settings)
     except SupabaseMachineSchemaError as exc:
         st.error(
@@ -4228,6 +4214,9 @@ def mould_detail_page(settings: MobileCloudSettings) -> None:
         unsafe_allow_html=True,
     )
 
+    if not SQLITE_RELEASE_NONCORE_WRITES_ENABLED:
+        st.warning("Mould information is read-only in this release. / 本版本模具信息仅供查看。")
+        return
     success = st.session_state.get("mould_change_success")
     if success:
         st.success(
@@ -4388,10 +4377,10 @@ def main() -> None:
             return
         parameter_photo_upload_page(settings)
     elif page == "moulds":
-        if require_tech_manager_pin(settings):
+        if handover_auth_gate(settings, [], require_ack=False) and require_tech_manager_pin(settings):
             moulds_page(settings)
     elif page == "mould":
-        if require_tech_manager_pin(settings):
+        if handover_auth_gate(settings, [], require_ack=False) and require_tech_manager_pin(settings):
             mould_detail_page(settings)
     else:
         stock_in_request_page(settings)

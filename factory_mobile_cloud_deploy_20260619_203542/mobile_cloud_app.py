@@ -1748,21 +1748,6 @@ def inject_css() -> None:
             color: var(--mis-running) !important;
             -webkit-text-fill-color: var(--mis-running) !important;
         }
-        .stApp .mis-progress {
-            appearance: none;
-            display: block;
-            width: 100%;
-            height: 9px;
-            margin: 10px 0 15px;
-            overflow: hidden;
-            border: 0;
-            border-radius: 8px;
-            background: #e9e9ed;
-            accent-color: var(--mis-blue);
-        }
-        .stApp .mis-progress::-webkit-progress-bar { background: #e9e9ed; }
-        .stApp .mis-progress::-webkit-progress-value { background: var(--mis-blue); }
-        .stApp .mis-progress::-moz-progress-bar { background: var(--mis-blue); }
         .stApp :is(button, input, select, textarea, [role="combobox"], .machine-button):focus-visible {
             outline: 3px solid var(--mis-blue) !important;
             outline-offset: 2px;
@@ -3581,120 +3566,55 @@ def render_running_change_alert_once(record: dict) -> None:
     # Alerts now render inline inside Production Notes to avoid interrupting shop-floor users.
     return
 
-def card_progress_html(planned: object, completed: object) -> str:
-    try:
-        total = int(float(planned or 0))
-        done = int(float(completed or 0))
-    except (TypeError, ValueError, OverflowError):
-        return ""
-    if total <= 0:
-        return ""
-    label = escape(t("machine.done"), quote=True)
-    return f'<progress class="mis-progress" value="{max(0, min(done, total))}" max="{total}" aria-label="{label}"></progress>'
+def machine_status_text(key: str) -> str:
+    from mis_machine_cards import EN, ZH
+
+    messages = ZH if t("common.machine") == "\u673a\u5668" else EN
+    return messages[key]
 
 
-def machine_card(machine: dict, moulds_by_number: dict[str, dict] | None = None, settings_by_pair: dict[tuple[str, str], dict] | None = None) -> None:
-    machine_id = escape(str(machine.get("machine_id") or "-"))
-    product_name = escape(str(machine.get("product_name") or machine.get("running_product") or t("machine.no_plan")))
-    product_code = escape(str(machine.get("product_code") or "-"))
-    mould_number = escape(str(machine.get("mould_number") or "-"))
-    material = escape(str(machine.get("material") or "-"))
-    colour = escape(str(machine.get("colour_masterbatch") or "-"))
-    status = str(machine.get("status") or "No Plan")
-    visible_status = status_display(status)
-    status_css = status_class(status)
-    notes_block = mobile_production_notes_table(machine)
-    raw_updated_at = machine.get("updated_at")
-    updated_at = format_updated_at(raw_updated_at)
-    minutes_old = stale_minutes(raw_updated_at)
-    stale_block = ""
+def machine_card(machine: dict) -> None:
+    from mis_machine_cards import CSS, details_html
+
+    minutes_old = stale_minutes(machine.get("updated_at"))
+    notice = ""
     if minutes_old is None:
-        stale_block = f'<div class="stale-warning">{escape(t("machine.stale_unknown"))}</div>'
+        notice = t("machine.stale_unknown")
     elif minutes_old > 10:
-        stale_block = f'<div class="stale-warning">{escape(t("machine.stale", minutes=minutes_old))}</div>'
-
-    st.markdown(
-        f"""
-        <div class="public-card {status_css}">
-            <div class="machine-title">
-                <div>
-                    <div class="label">{escape(t("common.machine"))}</div>
-                    <div class="machine-id">{machine_id}</div>
-                </div>
-                <div class="status-badge {status_css}">{escape(visible_status)}</div>
-            </div>
-            <div class="label">{escape(t("machine.last_update"))}</div>
-            <div class="value">{escape(updated_at)}</div>
-            <div class="label">{escape(t("machine.product_name"))}</div>
-            <div class="value">{product_name}</div>
-            <div class="label">{escape(t("machine.product_code"))}</div>
-            <div class="value">{product_code}</div>
-            <div class="metrics">
-                <div class="metric"><span class="label">{escape(t("machine.planned"))}</span><b>{escape(str(machine.get("planned_qty") or 0))}</b></div>
-                <div class="metric"><span class="label">{escape(t("machine.done"))}</span><b>{escape(str(machine.get("completed_qty") or 0))}</b></div>
-                <div class="metric"><span class="label">{escape(t("machine.remaining"))}</span><b>{escape(str(machine.get("remaining_qty") or 0))}</b></div>
-            </div>
-            {card_progress_html(machine.get("planned_qty"), machine.get("completed_qty"))}
-            <div class="label">{escape(t("machine.mould_number"))}</div>
-            <div class="value">{mould_number}</div>
-            <div class="label">{escape(t("machine.material"))}</div>
-            <div class="value">{material}</div>
-            <div class="label">{escape(t("machine.colour"))}</div>
-            <div class="value">{colour}</div>
-            {mobile_weight_summary_html(machine)}
-            {notes_block}
-            {stale_block}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+        notice = t("machine.stale", minutes=minutes_old)
+    notice_html = mobile_production_alert_note(machine)
+    if notice:
+        notice_html += f'<div class="stale-warning">{escape(notice)}</div>'
+    record = {**machine, "updated_at": format_updated_at(machine.get("updated_at"))}
+    html = details_html(record, machine_status_text, technical_html=mobile_weight_summary_html(machine),
+                        notice_html=notice_html)
+    st.markdown(f"<style>{CSS}</style>{html}", unsafe_allow_html=True)
 
 
-def production_item_card(item: dict, moulds_by_number: dict[str, dict] | None = None, settings_by_pair: dict[tuple[str, str], dict] | None = None) -> None:
-    status = str(item.get("status") or "No Plan")
-    status_css = status_class(status)
-    planned = int(float(item.get("planned_qty") or 0))
-    completed = int(float(item.get("completed_qty") or 0))
-    remaining = max(planned - completed, 0)
-    updated_at = format_updated_at(item.get("updated_at"))
-    product_name = escape(str(item.get("product_name") or t("machine.no_plan")))
-    product_code = escape(str(item.get("product_code") or "-"))
-    mould_number = escape(str(item.get("mould_number") or "-"))
-    material = escape(str(item.get("material") or "-"))
-    colour = escape(str(item.get("colour_masterbatch") or "-"))
-    notes_block = mobile_production_notes_table(item)
-    st.markdown(
-        f"""
-        <div class="public-card {status_css}">
-            <div class="machine-title">
-                <div>
-                    <div class="label">{escape(t("machine.product_name"))}</div>
-                    <div class="value">{product_name}</div>
-                </div>
-                <div class="status-badge {status_css}">{escape(status_display(status))}</div>
-            </div>
-            <div class="label">{escape(t("machine.product_code"))}</div>
-            <div class="value">{product_code}</div>
-            <div class="metrics">
-                <div class="metric"><span class="label">{escape(t("machine.planned"))}</span><b>{planned:,}</b></div>
-                <div class="metric"><span class="label">{escape(t("machine.done"))}</span><b>{completed:,}</b></div>
-                <div class="metric"><span class="label">{escape(t("machine.remaining"))}</span><b>{remaining:,}</b></div>
-            </div>
-            {card_progress_html(planned, completed)}
-            <div class="label">{escape(t("machine.mould_number"))}</div>
-            <div class="value">{mould_number}</div>
-            <div class="label">{escape(t("machine.material"))}</div>
-            <div class="value">{material}</div>
-            <div class="label">{escape(t("machine.colour"))}</div>
-            <div class="value">{colour}</div>
-            {mobile_weight_summary_html(item)}
-            <div class="label">{escape(t("machine.last_update"))}</div>
-            <div class="value">{escape(updated_at)}</div>
-            {notes_block}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+def production_item_card(item: dict) -> None:
+    from mis_machine_cards import details_html, queue_html
+
+    row = queue_html(item, machine_status_text)
+    record = {**item, "updated_at": format_updated_at(item.get("updated_at"))}
+    details = details_html(record, machine_status_text, technical_html=mobile_weight_summary_html(item))
+    st.markdown(f'<details class="mis-queue-item"><summary>{row}</summary>{details}</details>',
+                unsafe_allow_html=True)
+
+
+def machine_card_record(settings: MobileCloudSettings, machine: dict) -> dict:
+    from mis_machine_cards import notes_data
+
+    product_code = str(machine.get("product_code") or "").strip()
+    fields, _ = notes_data(machine)
+    if fields["label"] or not product_code:
+        return machine
+    try:
+        products = load_products(settings)
+    except Exception:
+        return machine
+    product = next((row for row in products
+                    if str(row.get("product_code") or "").strip() == product_code), {})
+    return {**machine, "label": product.get("label")}
 
 
 def report_production_change_form(settings: MobileCloudSettings, machine: dict) -> None:
@@ -4214,7 +4134,8 @@ def parameter_photo_upload_page(settings: MobileCloudSettings) -> None:
             st.exception(exc)
 
 def machine_status_page(settings: MobileCloudSettings) -> None:
-    st.title(t("machine.title"))
+    requested_machine_id = query_value("machine_id", "").strip()
+    st.title(f'{t("common.machine")} {requested_machine_id}' if requested_machine_id else t("machine.title"))
     try:
         session = handover_current_session(settings)
     except Exception as exc:
@@ -4251,7 +4172,6 @@ def machine_status_page(settings: MobileCloudSettings) -> None:
     if not session:
         return
 
-    requested_machine_id = query_value("machine_id", "").strip()
     if not requested_machine_id:
         st.caption(t("machine.select"))
         machine_button_list(machines)
@@ -4270,28 +4190,13 @@ def machine_status_page(settings: MobileCloudSettings) -> None:
     except Exception:
         moulds_by_number = {}
         settings_by_pair = {}
-    st.markdown(f'<a class="machine-button" href="{escape(url_with_handover_session("machine_status"))}">{escape(t("machine.back"))}</a>', unsafe_allow_html=True)
-    handover_url = url_with_handover_session("handover", machine_id=requested_machine_id)
-    st.markdown(
-        f'<a class="machine-button status-running" href="{escape(handover_url)}">Handover<br><small>查看交班</small></a>',
-        unsafe_allow_html=True,
-    )
-    photo_url = url_with_lang("parameter_photo", machine_id=requested_machine_id)
-    st.markdown(
-        f'<a class="machine-button status-maintenance" href="{escape(photo_url)}">Upload Parameter Adjustment<br><small>上传参数调整照片</small></a>',
-        unsafe_allow_html=True,
-    )
     render_running_change_alert_once(selected[0])
-    machine_card(selected[0], moulds_by_number, settings_by_pair)
+    machine_card(machine_card_record(settings, selected[0]))
     render_readonly_mould_info(selected[0], moulds_by_number, settings_by_pair)
     if query_value("production_change", "").strip() in {"1", "true", "yes"}:
+        st.markdown(f'<a class="machine-button" href="{escape(url_with_handover_session("machine_status", machine_id=requested_machine_id))}">{escape(t("machine.back"))}</a>', unsafe_allow_html=True)
         report_production_change_form(settings, selected[0])
         return
-    change_url = url_with_lang("machine_status", machine_id=requested_machine_id, production_change="1")
-    st.markdown(
-        f'<a class="machine-button status-changeover" href="{escape(change_url)}">Report Production Change<br><small>报告生产变更</small></a>',
-        unsafe_allow_html=True,
-    )
     try:
         production_items = load_production_items(settings)
     except Exception:
@@ -4303,9 +4208,25 @@ def machine_status_page(settings: MobileCloudSettings) -> None:
         and str(item.get("status") or "").strip().casefold() != "running"
     ]
     if machine_items:
-        st.subheader(t("machine.production_items"))
+        st.markdown(f'<h3 class="mis-queue-heading">{escape(machine_status_text("optim.queue"))}</h3>', unsafe_allow_html=True)
         for item in machine_items:
-            production_item_card(item, moulds_by_number, settings_by_pair)
+            production_item_card(item)
+    st.markdown(f'<a class="machine-button" href="{escape(url_with_handover_session("machine_status"))}">{escape(t("machine.back"))}</a>', unsafe_allow_html=True)
+    handover_url = url_with_handover_session("handover", machine_id=requested_machine_id)
+    st.markdown(
+        f'<a class="machine-button status-running" href="{escape(handover_url)}">Handover<br><small>查看交班</small></a>',
+        unsafe_allow_html=True,
+    )
+    photo_url = url_with_lang("parameter_photo", machine_id=requested_machine_id)
+    st.markdown(
+        f'<a class="machine-button status-maintenance" href="{escape(photo_url)}">Upload Parameter Adjustment<br><small>上传参数调整照片</small></a>',
+        unsafe_allow_html=True,
+    )
+    change_url = url_with_lang("machine_status", machine_id=requested_machine_id, production_change="1")
+    st.markdown(
+        f'<a class="machine-button status-changeover" href="{escape(change_url)}">Report Production Change<br><small>报告生产变更</small></a>',
+        unsafe_allow_html=True,
+    )
 
 
 def moulds_page(settings: MobileCloudSettings) -> None:

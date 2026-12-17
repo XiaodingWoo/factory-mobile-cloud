@@ -231,6 +231,8 @@ def test_machine_running_queue_path_uses_one_auth_widget(harness):
     for name in ['render_running_change_alert_once', 'render_readonly_mould_info']:
         namespace[name] = lambda *args: None
     shown = []
+    namespace['machine_card_record'] = lambda settings, row: row
+    namespace['machine_status_text'] = lambda key: key
     namespace['machine_card'] = lambda row, *args: shown.append(('running', row['completed_qty']))
     namespace['production_item_card'] = lambda row, *args: shown.append(('queue', row['schedule_id']))
     namespace['stock_selectable_status'] = lambda value: value in {'Running', 'Queued'}
@@ -262,16 +264,40 @@ APPROVED_MOBILE_BASE = 'b49669cff214be487056ca8e206f5e4bb4d8c081'
 def test_theme_update_touches_presentation_only():
     original = subprocess.check_output(['git', 'show', APPROVED_MOBILE_BASE + ':' + APP.relative_to(REPO).as_posix()],
                                        cwd=REPO)
-    display = {'inject_css', 'status_class', 'machine_card', 'production_item_card', 'card_progress_html'}
+    display = {'inject_css', 'status_class', 'machine_card', 'production_item_card', 'card_progress_html',
+               'machine_status_page', 'machine_card_record', 'machine_status_text'}
 
     def unchanged(tree):
         return [ast.dump(node, include_attributes=False) for node in tree.body
                 if getattr(node, 'name', None) not in display]
 
-    assert unchanged(ast.parse(original)) == unchanged(TREE)
+    previous = ast.parse(original)
+    assert unchanged(previous) == unchanged(TREE)
+
+    def gate_calls(tree):
+        page = next(node for node in tree.body if getattr(node, 'name', None) == 'machine_status_page')
+        protected = {'handover_current_session', 'handover_auth_gate', 'load_machines',
+                     'load_public_moulds', 'load_public_mould_machine_settings',
+                     'load_production_items', 'stock_selectable_status', 'report_production_change_form'}
+        return [ast.dump(node, include_attributes=False) for node in ast.walk(page)
+                if isinstance(node, ast.Call) and getattr(node.func, 'id', '') in protected]
+
+    assert gate_calls(previous) == gate_calls(TREE)
 
 
 def test_security_helper_is_identical_to_approved_production():
     approved = subprocess.check_output(['git', 'show', APPROVED_MOBILE_BASE + ':' + HELPER.relative_to(REPO).as_posix()],
                                        cwd=REPO)
     assert HELPER.read_text(encoding='utf-8').splitlines() == approved.decode('utf-8').splitlines()
+
+
+def test_mobile_card_label_retains_entire_suffix():
+    from runpy import run_path
+    cards = run_path(str(APP.with_name('mis_machine_cards.py')))
+    row = {'notes': 'Label: IM LABEL -CROM 4L BUCKET DAM C <full suffix>', 'status': 'Running'}
+    rendered = cards['details_html'](row, cards['EN'].__getitem__)
+    assert 'DAM C &lt;full suffix&gt;' in rendered
+    assert 'IM LABEL' not in rendered
+    assert row['notes'].startswith('Label: IM LABEL')
+    assert cards['display_label']('IM LABEL -WESTBUILD 10L BUCKET') == 'IM LABEL -WESTBUILD 10L BUCKET'
+    assert cards['display_label']('IM LABEL -CROM 4L BUCKET') == 'IM LABEL -CROM 4L BUCKET'

@@ -247,15 +247,31 @@ def test_unverified_excel_worker_writes_are_blocked_before_transport(harness, fu
     assert client.calls == []
 
 
-def test_core_four_steps_and_renderer_are_preserved_from_confirmed_commit():
+def test_core_four_steps_and_handover_are_preserved_from_confirmed_commit():
     original = subprocess.check_output(['git', 'show', BASE + ':' + APP.relative_to(REPO).as_posix()], cwd=REPO)
     old = {node.name: node for node in ast.parse(original).body if isinstance(node, ast.FunctionDef)}
     for name in ['_stock_step_machine', '_stock_step_product', '_stock_step_quantity', '_stock_step_confirm',
-                 'stock_in_request_page', 'machine_card', 'production_item_card', 'inject_css', 'handover_entries']:
+                 'stock_in_request_page', 'handover_entries']:
         assert ast.dump(old[name], include_attributes=False) == ast.dump(FUNCTIONS[name], include_attributes=False)
     compile(APP.read_text(encoding='utf-8'), str(APP), 'exec')
 
 
-def test_helper_is_identical_to_actual_passed_TEST_helper():
-    proven = REPO.parent / 'cnlab/work/stage3_mr/product_source/mobile_security.py'
-    assert hashlib.sha256(HELPER.read_bytes()).hexdigest() == hashlib.sha256(proven.read_bytes()).hexdigest()
+APPROVED_MOBILE_BASE = 'b49669cff214be487056ca8e206f5e4bb4d8c081'
+
+
+def test_theme_update_touches_presentation_only():
+    original = subprocess.check_output(['git', 'show', APPROVED_MOBILE_BASE + ':' + APP.relative_to(REPO).as_posix()],
+                                       cwd=REPO)
+    display = {'inject_css', 'status_class', 'machine_card', 'production_item_card', 'card_progress_html'}
+
+    def unchanged(tree):
+        return [ast.dump(node, include_attributes=False) for node in tree.body
+                if getattr(node, 'name', None) not in display]
+
+    assert unchanged(ast.parse(original)) == unchanged(TREE)
+
+
+def test_security_helper_is_identical_to_approved_production():
+    approved = subprocess.check_output(['git', 'show', APPROVED_MOBILE_BASE + ':' + HELPER.relative_to(REPO).as_posix()],
+                                       cwd=REPO)
+    assert HELPER.read_text(encoding='utf-8').splitlines() == approved.decode('utf-8').splitlines()

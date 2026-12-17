@@ -1637,6 +1637,166 @@ def inject_css() -> None:
             color: #991b1b !important;
             -webkit-text-fill-color: #991b1b !important;
         }
+
+        /* Match the desktop MIS presentation on the existing mobile pages. */
+        .stApp {
+            --mis-bg: #f5f5f7;
+            --mis-card: #ffffff;
+            --mis-text: #1d1d1f;
+            --mis-muted: #51515a;
+            --mis-line: #d2d2d7;
+            --mis-blue: #0066d6;
+            --mis-queued: #155cb4;
+            --mis-running: #147d3f;
+            --mis-paused: #b45309;
+            --mis-pale-blue: #edf5ff;
+            --mis-pale-green: #edf8f0;
+            --mis-pale-amber: #fff5e8;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+        }
+        html body .stApp,
+        .stApp [data-testid="stAppViewContainer"],
+        .stApp [data-testid="stMain"],
+        .stApp .sticky-submit {
+            background: var(--mis-bg) !important;
+        }
+        .stApp .block-container {
+            max-width: 640px;
+            padding-inline: 16px;
+        }
+        .stApp h1, .stApp h2, .stApp h3,
+        .stApp .machine-id, .stApp .public-card .value {
+            color: var(--mis-text) !important;
+            -webkit-text-fill-color: var(--mis-text) !important;
+        }
+        .stApp .public-card .label,
+        .stApp .stock-product-field .field-label,
+        .stApp .metric .label {
+            color: var(--mis-muted) !important;
+            -webkit-text-fill-color: var(--mis-muted) !important;
+        }
+        .stApp .public-card,
+        .stApp .summary-card,
+        .stApp .stock-product-card,
+        .stApp .success-card {
+            --mis-status: var(--mis-line);
+            background: var(--mis-card) !important;
+            border: 1px solid var(--mis-line) !important;
+            border-radius: 18px;
+            padding: 19px;
+            box-shadow: 0 2px 10px #00000006;
+        }
+        .stApp .public-card[class*="status-"],
+        .stApp .stock-product-card[class*="status-"] {
+            border-left: 5px solid var(--mis-status) !important;
+        }
+        .stApp .stock-product-card.selected {
+            outline: 2px solid var(--mis-blue);
+            outline-offset: 1px;
+        }
+        .stApp :is(.status-running, .status-finished) {
+            --mis-status: var(--mis-running);
+            --mis-status-bg: var(--mis-pale-green);
+        }
+        .stApp .status-queued {
+            --mis-status: var(--mis-queued);
+            --mis-status-bg: var(--mis-pale-blue);
+        }
+        .stApp :is(.status-paused, .status-stopped, .status-maintenance) {
+            --mis-status: var(--mis-paused);
+            --mis-status-bg: var(--mis-pale-amber);
+        }
+        .stApp :is(.status-setup, .status-changeover) {
+            --mis-status: #7439b8;
+            --mis-status-bg: #f4edf9;
+        }
+        .stApp .status-no-plan {
+            --mis-status: #62626a;
+            --mis-status-bg: var(--mis-bg);
+        }
+        .stApp :is(.status-badge, .machine-button)[class*="status-"],
+        .stApp .machine-button[class*="status-"] small {
+            background: var(--mis-status-bg) !important;
+            color: var(--mis-status) !important;
+            -webkit-text-fill-color: var(--mis-status) !important;
+            border-color: var(--mis-status) !important;
+        }
+        .stApp .machine-button-grid { grid-template-columns: 1fr; }
+        .stApp .machine-button {
+            min-height: 48px;
+            border-radius: 12px;
+        }
+        .stApp .machine-title { align-items: flex-start; }
+        .stApp .machine-title > div:first-child { min-width: 0; }
+        .stApp .metrics {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+        }
+        .stApp :is(.metric, .stock-product-field.qty-planned, .stock-product-field.qty-completed, .stock-product-field.qty-remaining) {
+            background: var(--mis-bg) !important;
+            border-color: var(--mis-bg) !important;
+            border-radius: 8px;
+        }
+        .stApp .metric b, .stApp .stock-product-field .field-value {
+            color: var(--mis-text) !important;
+            -webkit-text-fill-color: var(--mis-text) !important;
+            font-variant-numeric: tabular-nums;
+        }
+        .stApp .metric:nth-child(2) b,
+        .stApp .stock-product-field.qty-completed .field-value {
+            color: var(--mis-running) !important;
+            -webkit-text-fill-color: var(--mis-running) !important;
+        }
+        .stApp .mis-progress {
+            appearance: none;
+            display: block;
+            width: 100%;
+            height: 9px;
+            margin: 10px 0 15px;
+            overflow: hidden;
+            border: 0;
+            border-radius: 8px;
+            background: #e9e9ed;
+            accent-color: var(--mis-blue);
+        }
+        .stApp .mis-progress::-webkit-progress-bar { background: #e9e9ed; }
+        .stApp .mis-progress::-webkit-progress-value { background: var(--mis-blue); }
+        .stApp .mis-progress::-moz-progress-bar { background: var(--mis-blue); }
+        .stApp :is(button, input, select, textarea, [role="combobox"], .machine-button):focus-visible {
+            outline: 3px solid var(--mis-blue) !important;
+            outline-offset: 2px;
+        }
+        .stApp :is(.stButton, [data-testid="stFormSubmitButton"]) button {
+            min-height: 48px;
+            border-radius: 7px;
+        }
+        .stApp :is(.stButton, [data-testid="stFormSubmitButton"]) button:is([kind="primary"], [data-testid="stBaseButton-primary"]):enabled {
+            background: var(--mis-blue) !important;
+            border-color: var(--mis-blue) !important;
+            color: white !important;
+            -webkit-text-fill-color: white !important;
+        }
+        .stApp :is(.stButton, [data-testid="stFormSubmitButton"]) button:is([kind="primary"], [data-testid="stBaseButton-primary"]):enabled :is(p, span) {
+            color: white !important;
+            -webkit-text-fill-color: white !important;
+        }
+        .stApp .language-link-bar { gap: 6px; }
+        .stApp .language-link.active {
+            color: var(--mis-blue) !important;
+            -webkit-text-fill-color: var(--mis-blue) !important;
+            background: var(--mis-pale-blue) !important;
+            border-color: var(--mis-line) !important;
+        }
+        @media (max-width: 440px) {
+            .stApp .block-container { padding-inline: 12px; }
+            .stApp :is(.public-card, .stock-product-card, .summary-card, .success-card) {
+                padding: 15px;
+                border-radius: 16px;
+            }
+            .stApp .metric { padding: 8px; }
+        }
+
         </style>
         """,
         unsafe_allow_html=True,
@@ -3197,8 +3357,8 @@ def status_class(status: object) -> str:
         return "status-finished"
     if "running" in text:
         return "status-running"
-    if text in {"next", "queued"}:
-        return "status-setup"
+    if text in {"next", "queued", "planned"}:
+        return "status-queued"
     if "setup" in text:
         return "status-setup"
     if "change" in text:
@@ -3421,6 +3581,18 @@ def render_running_change_alert_once(record: dict) -> None:
     # Alerts now render inline inside Production Notes to avoid interrupting shop-floor users.
     return
 
+def card_progress_html(planned: object, completed: object) -> str:
+    try:
+        total = int(float(planned or 0))
+        done = int(float(completed or 0))
+    except (TypeError, ValueError, OverflowError):
+        return ""
+    if total <= 0:
+        return ""
+    label = escape(t("machine.done"), quote=True)
+    return f'<progress class="mis-progress" value="{max(0, min(done, total))}" max="{total}" aria-label="{label}"></progress>'
+
+
 def machine_card(machine: dict, moulds_by_number: dict[str, dict] | None = None, settings_by_pair: dict[tuple[str, str], dict] | None = None) -> None:
     machine_id = escape(str(machine.get("machine_id") or "-"))
     product_name = escape(str(machine.get("product_name") or machine.get("running_product") or t("machine.no_plan")))
@@ -3462,6 +3634,7 @@ def machine_card(machine: dict, moulds_by_number: dict[str, dict] | None = None,
                 <div class="metric"><span class="label">{escape(t("machine.done"))}</span><b>{escape(str(machine.get("completed_qty") or 0))}</b></div>
                 <div class="metric"><span class="label">{escape(t("machine.remaining"))}</span><b>{escape(str(machine.get("remaining_qty") or 0))}</b></div>
             </div>
+            {card_progress_html(machine.get("planned_qty"), machine.get("completed_qty"))}
             <div class="label">{escape(t("machine.mould_number"))}</div>
             <div class="value">{mould_number}</div>
             <div class="label">{escape(t("machine.material"))}</div>
@@ -3507,6 +3680,7 @@ def production_item_card(item: dict, moulds_by_number: dict[str, dict] | None = 
                 <div class="metric"><span class="label">{escape(t("machine.done"))}</span><b>{completed:,}</b></div>
                 <div class="metric"><span class="label">{escape(t("machine.remaining"))}</span><b>{remaining:,}</b></div>
             </div>
+            {card_progress_html(planned, completed)}
             <div class="label">{escape(t("machine.mould_number"))}</div>
             <div class="value">{mould_number}</div>
             <div class="label">{escape(t("machine.material"))}</div>

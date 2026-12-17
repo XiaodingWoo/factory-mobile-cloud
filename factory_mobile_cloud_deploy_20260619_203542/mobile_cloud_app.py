@@ -3554,12 +3554,28 @@ def machine_status_text(key: str) -> str:
     return messages[key]
 
 
-def machine_card(machine: dict) -> None:
+def load_worker_sync_state(settings: MobileCloudSettings) -> str:
+    token = current_handover_token()
+    if not token:
+        return "unavailable"
+    try:
+        result = mobile_cloud_client(settings).rpc(
+            "mobile_read_worker_heartbeat_v1", {"p_session_token": token}
+        ).execute().data
+    except Exception:
+        return "unavailable"
+    state = result.get("state") if isinstance(result, dict) else None
+    return state if state in ("normal", "interrupted", "sync_error") else "unavailable"
+
+
+@st.fragment(run_every=30)
+def machine_card(machine: dict, settings: MobileCloudSettings) -> None:
     from mis_machine_cards import CSS, details_html
 
     published_at = format_updated_at(machine.get("updated_at"))
     html = details_html(machine, machine_status_text, technical_html=mobile_weight_summary_html(machine),
-                        notice_html=mobile_production_alert_note(machine), published_at=published_at)
+                        notice_html=mobile_production_alert_note(machine), published_at=published_at,
+                        worker_sync_state=load_worker_sync_state(settings))
     st.markdown(f"<style>{CSS}</style>{html}", unsafe_allow_html=True)
 
 
@@ -4163,7 +4179,7 @@ def machine_status_page(settings: MobileCloudSettings) -> None:
         moulds_by_number = {}
         settings_by_pair = {}
     render_running_change_alert_once(selected[0])
-    machine_card(machine_card_record(settings, selected[0]))
+    machine_card(machine_card_record(settings, selected[0]), settings)
     render_readonly_mould_info(selected[0], moulds_by_number, settings_by_pair)
     if query_value("production_change", "").strip() in {"1", "true", "yes"}:
         st.markdown(f'<a class="machine-button" href="{escape(url_with_handover_session("machine_status", machine_id=requested_machine_id))}">{escape(t("machine.back"))}</a>', unsafe_allow_html=True)

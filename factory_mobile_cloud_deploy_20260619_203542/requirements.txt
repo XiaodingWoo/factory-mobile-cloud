@@ -1,4 +1,4 @@
-streamlit>=1.33
+streamlit>=1.37
 pandas>=2.0
 openpyxl>=3.1
 qrcode[pil]>=7.4

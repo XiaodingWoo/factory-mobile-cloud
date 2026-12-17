@@ -34,6 +34,13 @@ class Client:
                                         {'schedule_id':'SYN-Q','machine_id':'800','product_code':'SYN-P','product_name':'Synthetic Product','status':'Queued','planned_qty':2000,'completed_qty':0,'remaining_qty':2000,'pallet_qty':500,'sequence':2,'is_active':True}],
                     'moulds':[], 'mould_machine_settings':[]}
                 result = {'ok':True, 'rows':data[params['p_dataset']]}
+            elif name == 'mobile_read_worker_heartbeat_v1':
+                if params != {'p_session_token': 'SYNTHETIC-UI-TOKEN'}:
+                    raise AssertionError('Expected only the employee session')
+                state = st.session_state.get('_synthetic_worker_state', 'unavailable')
+                if state == 'rpc_missing':
+                    raise RuntimeError('Synthetic telemetry endpoint unavailable')
+                result = {'state': state}
             elif name == 'mobile_create_stock_request_v33':
                 payload = params['p_payload']
                 ledger = st.session_state['_synthetic_ledger']
@@ -101,3 +108,24 @@ def test_real_machine_page_running_queue_and_single_sign_out_control():
     assert 'Last data publication' in markup and '2026-01-01' in markup
     assert 'Worker sync status' in markup and 'Live heartbeat unavailable on mobile' in markup
     assert 'Stale warning' not in markup
+
+
+def test_worker_heartbeat_warns_only_for_verified_error_or_interruption():
+    for state, expected, warning in [
+        ('normal', 'Normal', False),
+        ('interrupted', 'Heartbeat interrupted', True),
+        ('sync_error', 'Worker reported a sync error', True),
+        ('rpc_missing', 'Live heartbeat unavailable on mobile', False),
+    ]:
+        at = boot(
+            "st.session_state['handover_session_token']='SYNTHETIC-UI-TOKEN'\n"
+            "st.query_params['page']='machine_status'\n"
+            "st.query_params['machine_id']='800'\n"
+            f"st.session_state['_synthetic_worker_state']={state!r}"
+        ).run()
+        assert not at.exception
+        markup = "\n".join(element.value for element in at.markdown)
+        assert f'<dd>{expected}</dd>' in markup
+        assert ('class="mis-sync-warning" role="alert"' in markup) == warning
+        assert 'Last data publication' in markup
+        assert 'Synthetic Product' in markup

@@ -130,16 +130,21 @@ def display_label(label):
     return re.sub(prefix, '', label, count=1, flags=re.IGNORECASE)
 
 
-def details_html(record,t,*,technical_html='',notice_html='',published_at=None):
+def details_html(record,t,*,technical_html='',notice_html='',published_at=None,
+                 worker_sync_state='unavailable'):
     f,free=notes_data(record)
     f['label'] = display_label(f['label'])
     publication = ''
     if published_at is not None:
         f['updated'] = ''
+        state = worker_sync_state if worker_sync_state in ('normal', 'sync_error', 'interrupted') else 'unavailable'
+        status = pair(t('optim.worker_sync'), t('optim.sync_'+state))
+        if state in ('sync_error', 'interrupted'):
+            status = f'<div class="mis-sync-warning" role="alert">{status}</div>'
         publication = (
             '<dl class="mis-publication">'
             + pair(t('optim.last_published'), published_at)
-            + pair(t('optim.worker_sync'), t('optim.sync_unavailable'))
+            + status
             + '</dl>'
         )
     primary=''.join(pair(t('optim.'+k),f[k]) for k in ['material','colour','packaging','option','pallet','stack','bag','wrap','additional','label','food','corner','location'])
@@ -213,6 +218,7 @@ body {margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsof
 .mis-progress-copy {justify-content:flex-start;align-items:baseline;column-gap:24px;row-gap:6px;}
 .mis-progress-copy .mis-remaining b {font-size:1.18em;}
 .mis-facts {margin-block:0;}
+.mis-sync-warning {background:#FFF7E9;color:#9A3412;border-radius:8px;padding:1px 6px;}.mis-sync-warning dt {color:inherit;}
 .mis-publication {margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--mis-line);}
 .mis-pair {grid-template-columns:minmax(120px,1fr) minmax(0,2fr);line-height:1.5;}
 .mis-queue {display:grid;grid-template-columns:max-content max-content minmax(0,1fr) max-content;}
@@ -271,6 +277,9 @@ EN = {
     'optim.last_published': 'Last data publication',
     'optim.worker_sync': 'Worker sync status',
     'optim.sync_unavailable': 'Live heartbeat unavailable on mobile',
+    'optim.sync_normal': 'Normal',
+    'optim.sync_interrupted': 'Heartbeat interrupted',
+    'optim.sync_sync_error': 'Worker reported a sync error',
     'optim.queue': 'Production queue',
     'optim.pallet_badge': 'PALLET',
     'optim.not_specified': 'Not specified',
@@ -317,6 +326,9 @@ ZH = {
     'optim.last_published': '上次数据发布',
     'optim.worker_sync': 'Worker 同步状态',
     'optim.sync_unavailable': '手机端暂无实时心跳',
+    'optim.sync_normal': '正常',
+    'optim.sync_interrupted': '心跳已中断',
+    'optim.sync_sync_error': 'Worker 同步报错',
     'optim.queue': '生产队列',
     'optim.pallet_badge': '托盘',
     'optim.not_specified': '未指定',

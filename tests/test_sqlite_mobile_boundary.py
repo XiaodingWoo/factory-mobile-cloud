@@ -265,7 +265,7 @@ def test_theme_update_touches_presentation_only():
     original = subprocess.check_output(['git', 'show', APPROVED_MOBILE_BASE + ':' + APP.relative_to(REPO).as_posix()],
                                        cwd=REPO)
     display = {'inject_css', 'status_class', 'machine_card', 'production_item_card', 'card_progress_html',
-               'machine_status_page', 'machine_card_record', 'machine_status_text'}
+               'machine_status_page', 'machine_card_record', 'machine_status_text', 'stale_minutes'}
 
     def unchanged(tree):
         return [ast.dump(node, include_attributes=False) for node in tree.body

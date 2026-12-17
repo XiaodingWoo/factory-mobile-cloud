@@ -130,9 +130,18 @@ def display_label(label):
     return re.sub(prefix, '', label, count=1, flags=re.IGNORECASE)
 
 
-def details_html(record,t,*,technical_html='',notice_html=''):
+def details_html(record,t,*,technical_html='',notice_html='',published_at=None):
     f,free=notes_data(record)
     f['label'] = display_label(f['label'])
+    publication = ''
+    if published_at is not None:
+        f['updated'] = ''
+        publication = (
+            '<dl class="mis-publication">'
+            + pair(t('optim.last_published'), published_at)
+            + pair(t('optim.worker_sync'), t('optim.sync_unavailable'))
+            + '</dl>'
+        )
     primary=''.join(pair(t('optim.'+k),f[k]) for k in ['material','colour','packaging','option','pallet','stack','bag','wrap','additional','label','food','corner','location'])
     primary+=f'<div class="mis-pair"><dt>{escape(t("optim.pallet_type"))}</dt><dd>{render_pallet_badge(f["pallet_type"],t)}</dd></div>'
     important=''.join(pair(t('optim.'+k),f[k]) for k in ['qc_required','qc','instructions'])
@@ -146,7 +155,7 @@ def details_html(record,t,*,technical_html='',notice_html=''):
     tech += technical_html
     return (f'<section class="mis-card" style="--mis-status:{status_colour(f["status"])}"><div class="mis-header">'+badge(f['status'],t)+'</div>'
             f'<h2 class="mis-product">{escape(f["product"] or t("optim.no_plan"))}</h2>'
-            +progress_html(record,t)+f'<dl class="mis-facts">{primary}</dl>'
+            +progress_html(record,t)+publication+f'<dl class="mis-facts">{primary}</dl>'
             +(f'<div class="mis-important"><h3>{escape(t("optim.important"))}</h3><dl>{important}</dl></div>' if important else '')
             +notice_html+extra+(f'<details class="mis-details"><summary>{escape(t("optim.technical"))}</summary><dl>{tech}</dl></details>' if tech else '')+'</section>')
 
@@ -204,6 +213,7 @@ body {margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsof
 .mis-progress-copy {justify-content:flex-start;align-items:baseline;column-gap:24px;row-gap:6px;}
 .mis-progress-copy .mis-remaining b {font-size:1.18em;}
 .mis-facts {margin-block:0;}
+.mis-publication {margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--mis-line);}
 .mis-pair {grid-template-columns:minmax(120px,1fr) minmax(0,2fr);line-height:1.5;}
 .mis-queue {display:grid;grid-template-columns:max-content max-content minmax(0,1fr) max-content;}
 .mis-queue small {text-align:right;font-variant-numeric:tabular-nums;}
@@ -258,6 +268,9 @@ EN = {
     'optim.weight': 'Unit weight (g)',
     'optim.operator': 'Operator',
     'optim.updated': 'Data timestamp',
+    'optim.last_published': 'Last data publication',
+    'optim.worker_sync': 'Worker sync status',
+    'optim.sync_unavailable': 'Live heartbeat unavailable on mobile',
     'optim.queue': 'Production queue',
     'optim.pallet_badge': 'PALLET',
     'optim.not_specified': 'Not specified',
@@ -301,6 +314,9 @@ ZH = {
     'optim.weight': '单件重量（克）',
     'optim.operator': '操作员',
     'optim.updated': '数据时间',
+    'optim.last_published': '上次数据发布',
+    'optim.worker_sync': 'Worker 同步状态',
+    'optim.sync_unavailable': '手机端暂无实时心跳',
     'optim.queue': '生产队列',
     'optim.pallet_badge': '托盘',
     'optim.not_specified': '未指定',

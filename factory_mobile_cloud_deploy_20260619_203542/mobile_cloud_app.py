@@ -821,15 +821,6 @@ def inject_css() -> None:
             padding: 0.45rem 0 0.25rem;
             background: linear-gradient(180deg, rgba(244, 246, 248, 0.65), #f4f6f8 38%);
         }
-        .stale-warning {
-            margin-top: 0.65rem;
-            padding: 0.65rem;
-            border-radius: 8px;
-            border: 1px solid #fed7aa;
-            background: #fff7ed;
-            color: #9a3412;
-            font-weight: 750;
-        }
         .language-link-bar {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1129,8 +1120,7 @@ def inject_css() -> None:
             border-color: #86EFAC !important;
         }
         div[data-testid="stAlert"][kind="warning"],
-        div[data-baseweb="notification"][kind="warning"],
-        .stale-warning {
+        div[data-baseweb="notification"][kind="warning"] {
             background-color: #FEF3C7 !important;
             color: #92400E !important;
             border-color: #FDE68A !important;
@@ -1415,8 +1405,7 @@ def inject_css() -> None:
             .status-badge.status-changeover,
             .machine-button.status-setup,
             .machine-button.status-changeover,
-            .stock-product-field.qty-remaining,
-            .stale-warning {
+            .stock-product-field.qty-remaining {
                 background-color: #FEF3C7 !important;
                 color: #92400E !important;
                 border-color: #FDE68A !important;
@@ -3547,14 +3536,6 @@ def format_updated_at(value: object) -> str:
     return parsed.astimezone(factory_timezone()).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def stale_minutes(updated_at: object) -> int | None:
-    parsed = parse_updated_at(updated_at)
-    if parsed is None:
-        return None
-    return int((datetime.now(timezone.utc) - parsed).total_seconds() // 60)
-
-
-
 def cloud_alert_text(record: dict, field_base: str) -> str:
     lang = current_lang("en")
     preferred = "zh" if lang.startswith("zh") else "en"
@@ -3576,18 +3557,9 @@ def machine_status_text(key: str) -> str:
 def machine_card(machine: dict) -> None:
     from mis_machine_cards import CSS, details_html
 
-    minutes_old = stale_minutes(machine.get("updated_at"))
-    notice = ""
-    if minutes_old is None:
-        notice = t("machine.stale_unknown")
-    elif minutes_old > 10:
-        notice = t("machine.stale", minutes=minutes_old)
-    notice_html = mobile_production_alert_note(machine)
-    if notice:
-        notice_html += f'<div class="stale-warning">{escape(notice)}</div>'
-    record = {**machine, "updated_at": format_updated_at(machine.get("updated_at"))}
-    html = details_html(record, machine_status_text, technical_html=mobile_weight_summary_html(machine),
-                        notice_html=notice_html)
+    published_at = format_updated_at(machine.get("updated_at"))
+    html = details_html(machine, machine_status_text, technical_html=mobile_weight_summary_html(machine),
+                        notice_html=mobile_production_alert_note(machine), published_at=published_at)
     st.markdown(f"<style>{CSS}</style>{html}", unsafe_allow_html=True)
 
 
@@ -4200,6 +4172,7 @@ def machine_status_page(settings: MobileCloudSettings) -> None:
     try:
         production_items = load_production_items(settings)
     except Exception:
+        st.warning(t("machine.queue_load_error"))
         production_items = []
     machine_items = [
         item for item in production_items

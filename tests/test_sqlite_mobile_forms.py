@@ -29,7 +29,7 @@ class Client:
             elif name == 'mobile_read_snapshot_v33':
                 data = {
                     'products':[{'product_code':'SYN-P','product_name':'Synthetic Product','pallet_qty':500,'is_active':True}],
-                    'machines':[{'machine_id':'800','machine_name':'800','product_code':'SYN-P','product_name':'Synthetic Product','status':'Running','planned_qty':2000,'completed_qty':2,'remaining_qty':1998,'pallet_qty':500,'is_active':True}],
+                    'machines':[{'machine_id':'800','machine_name':'800','updated_at':'2026-01-01T00:00:00+00:00','product_code':'SYN-P','product_name':'Synthetic Product','status':'Running','planned_qty':2000,'completed_qty':2,'remaining_qty':1998,'pallet_qty':500,'is_active':True}],
                     'production_items':[{'schedule_id':'SYN-R','machine_id':'800','product_code':'SYN-P','product_name':'Synthetic Product','status':'Running','planned_qty':2000,'completed_qty':2,'remaining_qty':1998,'pallet_qty':500,'sequence':1,'is_active':True},
                                         {'schedule_id':'SYN-Q','machine_id':'800','product_code':'SYN-P','product_name':'Synthetic Product','status':'Queued','planned_qty':2000,'completed_qty':0,'remaining_qty':2000,'pallet_qty':500,'sequence':2,'is_active':True}],
                     'moulds':[], 'mould_machine_settings':[]}
@@ -97,3 +97,7 @@ def test_real_machine_page_running_queue_and_single_sign_out_control():
     assert len([button for button in at.button if button.key == 'mobile_employee_sign_out']) == 1
     assert 'mobile_read_snapshot_v33' in at.session_state['_synthetic_calls']
     assert not at.error
+    markup = "\n".join(element.value for element in at.markdown)
+    assert 'Last data publication' in markup and '2026-01-01' in markup
+    assert 'Worker sync status' in markup and 'Live heartbeat unavailable on mobile' in markup
+    assert 'Stale warning' not in markup

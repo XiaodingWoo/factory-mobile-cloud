@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from html import escape
-from urllib.parse import urlencode
+from urllib.parse import quote, unquote, urlencode
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -83,6 +83,7 @@ PARAMETER_PHOTO_BUCKET = "parameter-adjustment-photos"
 PARAMETER_PHOTO_MAX_FILE_MB = int(os.getenv("PARAMETER_PHOTO_MAX_FILE_MB", "8"))
 HANDOVER_SESSION_PARAM = "employee_session"
 HANDOVER_SESSION_STORAGE_KEY = "factory_mis_employee_session"
+STOCK_IN_EMPLOYEE_COOKIE = "factory_mis_stock_in_employee"
 HANDOVER_AUTH_SESSION_HOURS = 8
 SQLITE_RELEASE_NONCORE_WRITES_ENABLED = False
 HANDOVER_VISIBLE_SHIFT_COUNT = 2
@@ -1928,7 +1929,9 @@ def handover_clear_query_token() -> None:
         pass
 
 
-def handover_sync_browser_session(token: str = "", clear: bool = False, reload_after_save: bool = False) -> None:
+def handover_sync_browser_session(
+    token: str = "", clear: bool = False, reload_after_save: bool = False, remembered_employee: str = ""
+) -> None:
     """Keep the employee session in browser localStorage and URL query params.
 
     Streamlit session_state alone is not enough when a worker scans another
@@ -1940,6 +1943,11 @@ def handover_sync_browser_session(token: str = "", clear: bool = False, reload_a
     param_json = json.dumps(HANDOVER_SESSION_PARAM)
     clear_js = "true" if clear else "false"
     reload_js = "true" if reload_after_save else "false"
+    employee_cookie_json = json.dumps(
+        f"{STOCK_IN_EMPLOYEE_COOKIE}={quote(remembered_employee, safe='')}; "
+        "Max-Age=7776000; Path=/; SameSite=Lax"
+        if remembered_employee else ""
+    )
     components.html(
         f"""
         <script>
@@ -1948,6 +1956,7 @@ def handover_sync_browser_session(token: str = "", clear: bool = False, reload_a
         const explicitToken = {token_json};
         const clearToken = {clear_js};
         const reloadAfterSave = {reload_js};
+        const employeeCookie = {employee_cookie_json};
         const maxAgeSeconds = {HANDOVER_AUTH_SESSION_HOURS * 60 * 60};
 
         function parentLocationHref() {{
@@ -2035,6 +2044,14 @@ def handover_sync_browser_session(token: str = "", clear: bool = False, reload_a
                 replaceLocation(url.toString());
             }}
         }} else if (explicitToken) {{
+            if (employeeCookie) {{
+                try {{
+                    const secure = window.parent.location.protocol === "https:" ? "; Secure" : "";
+                    window.parent.document.cookie = employeeCookie + secure;
+                }} catch (err) {{
+                    // Browsers that block the cookie can still use employee ID and password.
+                }}
+            }}
             setStoredToken(explicitToken);
             if (url.searchParams.get(param) !== explicitToken) {{
                 url.searchParams.set(param, explicitToken);
@@ -2274,7 +2291,7 @@ def render_handover_board(rows: list[dict], machine_ids: list[str]) -> None:
         section(f"Machine {machine_id} / 机器 {machine_id}", grouped.get(f"machine::{machine_id}", []))
 
 
-def render_handover_login(settings: MobileCloudSettings) -> None:
+def render_handover_login(settings: MobileCloudSettings, *, stock_in: bool = False) -> None:
     handover_sync_browser_session()
     st.title("Employee Login / 员工登录")
     st.caption(
@@ -2282,8 +2299,23 @@ def render_handover_login(settings: MobileCloudSettings) -> None:
         f"/ 本手机登录一次，{HANDOVER_AUTH_SESSION_HOURS}小时内不用重复登录。"
     )
     st.caption("Cloud access requires an employee login. / 云端访问必须使用员工账号密码。")
-    with st.form("mobile_employee_login_form"):
-        username = st.text_input("Employee ID / 员工ID", placeholder="Enter user name / 输入用户名")
+    remembered_employee = ""
+    if stock_in and not st.session_state.get("handover_switch_employee"):
+        context = getattr(st, "context", None)
+        cookies = context.cookies if context is not None else {}
+        remembered_employee = unquote(cookies.get(STOCK_IN_EMPLOYEE_COOKIE, "")).strip()
+        if len(remembered_employee) > 256:
+            remembered_employee = ""
+        if remembered_employee:
+            st.text(f"Employee ID / 员工ID: {remembered_employee}")
+            if st.button("Switch employee / 切换员工", key="stock_in_switch_before_login"):
+                st.session_state["handover_switch_employee"] = True
+                st.rerun()
+    form_key = "stock_in_remembered_login_form" if remembered_employee else "mobile_employee_login_form"
+    with st.form(form_key):
+        username = remembered_employee or st.text_input(
+            "Employee ID / 员工ID", placeholder="Enter user name / 输入用户名"
+        )
         password = st.text_input("Password / 密码", type="password")
         login = st.form_submit_button("Sign in / 登录", type="primary")
     if login:
@@ -2316,7 +2348,12 @@ def render_handover_login(settings: MobileCloudSettings) -> None:
             st.session_state["handover_pending_reset"] = True
         handover_set_query_token(token)
         st.success("Signed in. Loading... / 已登录，正在进入系统...")
-        handover_sync_browser_session(token=token, reload_after_save=True)
+        st.session_state.pop("handover_switch_employee", None)
+        handover_sync_browser_session(
+            token=token,
+            reload_after_save=True,
+            remembered_employee=str(payload.get("username") or username).strip() if stock_in else "",
+        )
         st.stop()
 
 
@@ -2360,6 +2397,8 @@ def handover_auth_gate(
     settings: MobileCloudSettings,
     machine_ids: list[str],
     require_ack: bool = True,
+    *,
+    stock_in: bool = False,
 ) -> dict | None:
     try:
         session = handover_current_session(settings)
@@ -2367,7 +2406,7 @@ def handover_auth_gate(
         show_supabase_diagnostic("Employee session check failed. / 员工登录状态检查失败。", exc)
         return None
     if not session:
-        render_handover_login(settings)
+        render_handover_login(settings, stock_in=stock_in)
         return None
     st.markdown(
         f'<div class="handover-user-strip">Signed in as: {escape(str(session.get("display_name") or session.get("username") or "-"))}</div>',
@@ -2375,6 +2414,11 @@ def handover_auth_gate(
     )
     if st.button("Sign out / 注销", key="mobile_employee_sign_out"):
         if logout_employee(settings):
+            st.rerun()
+        return None
+    if stock_in and st.button("Switch employee / 切换员工", key="stock_in_switch_after_login"):
+        if logout_employee(settings):
+            st.session_state["handover_switch_employee"] = True
             st.rerun()
         return None
     if session.get("must_change_password") or st.session_state.get("handover_pending_reset"):
@@ -3274,7 +3318,7 @@ def _stock_step_confirm(settings: MobileCloudSettings, selectable_items: list[di
 
 def stock_in_request_page(settings: MobileCloudSettings) -> None:
     st.title(t("stock.title"))
-    session = handover_auth_gate(settings, [], require_ack=False)
+    session = handover_auth_gate(settings, [], require_ack=False, stock_in=True)
     if not session:
         return
     if not st.session_state.get("stock_last_operator"):

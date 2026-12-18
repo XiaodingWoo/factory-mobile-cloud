@@ -6,7 +6,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from html import escape
-from urllib.parse import quote, unquote, urlencode
+from pathlib import Path
+from urllib.parse import urlencode
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -83,7 +84,9 @@ PARAMETER_PHOTO_BUCKET = "parameter-adjustment-photos"
 PARAMETER_PHOTO_MAX_FILE_MB = int(os.getenv("PARAMETER_PHOTO_MAX_FILE_MB", "8"))
 HANDOVER_SESSION_PARAM = "employee_session"
 HANDOVER_SESSION_STORAGE_KEY = "factory_mis_employee_session"
-STOCK_IN_EMPLOYEE_COOKIE = "factory_mis_stock_in_employee"
+stock_in_employee_hint = components.declare_component(
+    "stock_in_employee_hint", path=str(Path(__file__).with_name("stock_in_employee_hint"))
+)
 HANDOVER_AUTH_SESSION_HOURS = 8
 SQLITE_RELEASE_NONCORE_WRITES_ENABLED = False
 HANDOVER_VISIBLE_SHIFT_COUNT = 2
@@ -1929,9 +1932,7 @@ def handover_clear_query_token() -> None:
         pass
 
 
-def handover_sync_browser_session(
-    token: str = "", clear: bool = False, reload_after_save: bool = False, remembered_employee: str = ""
-) -> None:
+def handover_sync_browser_session(token: str = "", clear: bool = False, reload_after_save: bool = False) -> None:
     """Keep the employee session in browser localStorage and URL query params.
 
     Streamlit session_state alone is not enough when a worker scans another
@@ -1943,11 +1944,6 @@ def handover_sync_browser_session(
     param_json = json.dumps(HANDOVER_SESSION_PARAM)
     clear_js = "true" if clear else "false"
     reload_js = "true" if reload_after_save else "false"
-    employee_cookie_json = json.dumps(
-        f"{STOCK_IN_EMPLOYEE_COOKIE}={quote(remembered_employee, safe='')}; "
-        "Max-Age=7776000; Path=/; SameSite=Lax"
-        if remembered_employee else ""
-    )
     components.html(
         f"""
         <script>
@@ -1956,7 +1952,6 @@ def handover_sync_browser_session(
         const explicitToken = {token_json};
         const clearToken = {clear_js};
         const reloadAfterSave = {reload_js};
-        const employeeCookie = {employee_cookie_json};
         const maxAgeSeconds = {HANDOVER_AUTH_SESSION_HOURS * 60 * 60};
 
         function parentLocationHref() {{
@@ -2044,14 +2039,6 @@ def handover_sync_browser_session(
                 replaceLocation(url.toString());
             }}
         }} else if (explicitToken) {{
-            if (employeeCookie) {{
-                try {{
-                    const secure = window.parent.location.protocol === "https:" ? "; Secure" : "";
-                    window.parent.document.cookie = employeeCookie + secure;
-                }} catch (err) {{
-                    // Browsers that block the cookie can still use employee ID and password.
-                }}
-            }}
             setStoredToken(explicitToken);
             if (url.searchParams.get(param) !== explicitToken) {{
                 url.searchParams.set(param, explicitToken);
@@ -2301,11 +2288,9 @@ def render_handover_login(settings: MobileCloudSettings, *, stock_in: bool = Fal
     st.caption("Cloud access requires an employee login. / 云端访问必须使用员工账号密码。")
     remembered_employee = ""
     if stock_in and not st.session_state.get("handover_switch_employee"):
-        context = getattr(st, "context", None)
-        cookies = context.cookies if context is not None else {}
-        remembered_employee = unquote(cookies.get(STOCK_IN_EMPLOYEE_COOKIE, "")).strip()
-        if len(remembered_employee) > 256:
-            remembered_employee = ""
+        hint = stock_in_employee_hint(employee_id="", key="stock_in_employee_hint_bridge", default="")
+        if isinstance(hint, str) and len(hint) <= 256:
+            remembered_employee = hint.strip()
         if remembered_employee:
             st.text(f"Employee ID / 员工ID: {remembered_employee}")
             if st.button("Switch employee / 切换员工", key="stock_in_switch_before_login"):
@@ -2349,11 +2334,7 @@ def render_handover_login(settings: MobileCloudSettings, *, stock_in: bool = Fal
         handover_set_query_token(token)
         st.success("Signed in. Loading... / 已登录，正在进入系统...")
         st.session_state.pop("handover_switch_employee", None)
-        handover_sync_browser_session(
-            token=token,
-            reload_after_save=True,
-            remembered_employee=str(payload.get("username") or username).strip() if stock_in else "",
-        )
+        handover_sync_browser_session(token=token, reload_after_save=True)
         st.stop()
 
 
@@ -2424,6 +2405,10 @@ def handover_auth_gate(
     if session.get("must_change_password") or st.session_state.get("handover_pending_reset"):
         render_handover_password_reset(settings, session)
         return None
+    if stock_in and session.get("username"):
+        stock_in_employee_hint(
+            employee_id=str(session["username"]).strip(), key="stock_in_employee_hint_bridge", default=""
+        )
     if require_ack and not bool(session.get("handover_acknowledged")):
         st.subheader("Read handover before entering machine status / 进入机器状态前先确认交班")
         token = str(session.get("session_token") or current_handover_token())

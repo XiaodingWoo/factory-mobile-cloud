@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Stock In employee ID</title>
+<script>
+  const storageKey = "factory_mis_stock_in_employee";
+  const lifetimeMs = 90 * 24 * 60 * 60 * 1000;
+  const origin = window.location.origin;
+  let lastReported;
+
+  function send(type, fields) {
+    window.parent.postMessage({isStreamlitMessage: true, type, ...fields}, origin);
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent || event.origin !== origin ||
+        event.data?.type !== "streamlit:render") return;
+
+    const employee = event.data.args?.employee_id;
+    let remembered = "";
+    try {
+      if (typeof employee === "string" && employee.length > 0 && employee.length <= 256) {
+        const old = JSON.parse(window.localStorage.getItem(storageKey) ?? "null");
+        if (old?.employee !== employee || !(old.expires > Date.now())) {
+          window.localStorage.setItem(storageKey, JSON.stringify({
+            employee, expires: Date.now() + lifetimeMs
+          }));
+        }
+        remembered = employee;
+      } else {
+        const old = JSON.parse(window.localStorage.getItem(storageKey) ?? "null");
+        if (old && typeof old.employee === "string" && old.employee.length <= 256 &&
+            old.expires > Date.now()) remembered = old.employee;
+      }
+    } catch (error) {
+      // Login with employee ID and password is available if browser storage is blocked.
+    }
+    if (remembered !== lastReported) {
+      lastReported = remembered;
+      send("streamlit:setComponentValue", {value: remembered, dataType: "json"});
+    }
+  });
+
+  send("streamlit:componentReady", {apiVersion: 1});
+  send("streamlit:setFrameHeight", {height: 0});
+</script>
+</html>

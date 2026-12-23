@@ -2,7 +2,7 @@
 from decimal import Decimal, InvalidOperation
 import os
 
-SNAPSHOTS = {'products', 'machines', 'production_items', 'moulds', 'mould_machine_settings'}
+SNAPSHOTS = {'stock_in_plans', 'products', 'machines', 'production_items', 'moulds', 'mould_machine_settings'}
 
 
 def require_token(token):

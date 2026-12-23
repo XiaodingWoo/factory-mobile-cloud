@@ -2815,6 +2815,15 @@ def stock_plan_key(item: dict) -> tuple[str, str, str]:
     return tuple(str(item.get(k) or "").strip() for k in ("schedule_id", "machine_id", "product_code"))
 
 
+def stock_plan_available(row: dict) -> bool:
+    return row.get("is_active") is True and all(stock_plan_key(row))
+
+
+def load_stock_plans(settings: MobileCloudSettings) -> list[dict]:
+    rows = read_snapshot(mobile_cloud_client(settings), current_handover_token(), "stock_in_plans")
+    return [r for r in rows if stock_plan_available(r)]
+
+
 def checked_stock_plan(settings, selected: dict, machine_id: str, pallet: int | None, mode: str, qty: int) -> dict:
     key = stock_plan_key(selected)
     draft = st.session_state.get("stock_in_draft") or {}
@@ -2823,9 +2832,9 @@ def checked_stock_plan(settings, selected: dict, machine_id: str, pallet: int | 
             or draft.get("plan_key") != key or draft.get("mode") != mode
             or draft.get("qty") != qty or draft.get("pallet_qty") != pallet):
         raise ValueError(changed)
-    rows = [row for row in load_production_items(settings)
+    rows = [row for row in load_stock_plans(settings)
             if str(row.get("schedule_id") or "").strip() == key[0]]
-    if len(rows) != 1 or stock_plan_key(rows[0]) != key or not stock_selectable_status(rows[0].get("status")):
+    if len(rows) != 1 or stock_plan_key(rows[0]) != key or not stock_plan_available(rows[0]):
         raise ValueError(changed)
     row = rows[0]
     if "pallet_qty" not in row:
@@ -2901,6 +2910,7 @@ def stock_product_card(item: dict, selected: bool, pallet_qty: int | None) -> No
     remaining = item_remaining_qty(item)
     selected_flag = f'<span class="selected-flag">{escape(t("stock.selected"))}</span>' if selected else ""
     fields = [
+        ("Schedule / 计划", stock_item_id(item), ""),
         (t("machine.planned"), number_display(item.get("planned_qty")), "qty-planned"),
         (t("machine.done"), number_display(item.get("completed_qty")), "qty-completed"),
         (t("stock.product_card_remaining"), number_display(remaining), "qty-remaining"),
@@ -2989,7 +2999,7 @@ def stock_items_for_machine(selectable_items: list[dict], machine_id: str) -> li
             item
             for item in selectable_items
             if str(item.get("machine_id") or "") == machine_id
-            and stock_selectable_status(item.get("status"))
+            and stock_plan_available(item)
         ],
         key=stock_item_sort_key,
     )
@@ -3360,7 +3370,7 @@ def stock_in_request_page(settings: MobileCloudSettings) -> None:
         st.session_state["stock_step"] = "machine"
     current_request_id()
     try:
-        items = load_production_items(settings)
+        items = load_stock_plans(settings)
     except Exception as exc:
         show_supabase_diagnostic(t("stock.load_error"), exc)
         return
@@ -3380,7 +3390,7 @@ def stock_in_request_page(settings: MobileCloudSettings) -> None:
             st.rerun()
         return
 
-    selectable_items = [item for item in items if stock_selectable_status(item.get("status"))]
+    selectable_items = [item for item in items if stock_plan_available(item)]
     if not selectable_items:
         st.warning(t("stock.no_items"))
         return

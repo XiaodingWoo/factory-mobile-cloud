@@ -2685,10 +2685,12 @@ def show_success_card(summary: dict) -> None:
 
 def valid_pallet_qty(value: object) -> int | None:
     try:
-        qty = int(float(value))
-    except (TypeError, ValueError):
-        return None
-    return qty if qty > 0 else None
+        qty = Decimal(str(value))
+        if qty.is_finite() and 0 < qty <= 2147483647 and qty == qty.to_integral_value():
+            return int(qty)
+    except (InvalidOperation, TypeError, ValueError):
+        pass
+    return None
 
 
 def normalized_queue_status(status: object) -> str:
@@ -2803,9 +2805,44 @@ def product_pallet_lookup(products: list[dict]) -> dict[str, int]:
 
 def resolved_pallet_qty(item: dict, products_by_code: dict[str, int]) -> int | None:
     code = str(item.get("product_code") or "").strip().casefold()
-    if code and code in products_by_code:
-        return products_by_code[code]
-    return valid_pallet_qty(item.get("pallet_qty"))
+    # Match SQLite stock-in: the schedule overrides the product packaging.
+    if item.get("pallet_qty") is not None:
+        return valid_pallet_qty(item["pallet_qty"])
+    return products_by_code.get(code)
+
+
+def stock_plan_key(item: dict) -> tuple[str, str, str]:
+    return tuple(str(item.get(k) or "").strip() for k in ("schedule_id", "machine_id", "product_code"))
+
+
+def checked_stock_plan(settings, selected: dict, machine_id: str, pallet: int | None, mode: str, qty: int) -> dict:
+    key = stock_plan_key(selected)
+    draft = st.session_state.get("stock_in_draft") or {}
+    changed = "Plan changed or incomplete. Review quantity again. / 计划有变动或资料不全，请返回重新核对数量。"
+    if (not all(key) or key[1] != machine_id or mode not in ("full_pallet", "custom")
+            or draft.get("plan_key") != key or draft.get("mode") != mode
+            or draft.get("qty") != qty or draft.get("pallet_qty") != pallet):
+        raise ValueError(changed)
+    rows = [row for row in load_production_items(settings)
+            if str(row.get("schedule_id") or "").strip() == key[0]]
+    if len(rows) != 1 or stock_plan_key(rows[0]) != key or not stock_selectable_status(rows[0].get("status")):
+        raise ValueError(changed)
+    row = rows[0]
+    if "pallet_qty" not in row:
+        raise ValueError(changed)
+    if row["pallet_qty"] is None:
+        matches = [p for p in load_products(settings)
+                   if str(p.get("product_code") or "").strip().casefold() == key[2].casefold()]
+        if len(matches) != 1 or "pallet_qty" not in matches[0]:
+            raise ValueError(changed)
+        raw = matches[0]["pallet_qty"]
+    else:
+        raw = row["pallet_qty"]
+    expected = valid_pallet_qty(raw)
+    if ((raw is not None and expected is None) or expected != pallet
+            or (mode == "full_pallet" and qty != expected)):
+        raise ValueError(changed)
+    return row
 
 
 
@@ -3166,6 +3203,8 @@ def _stock_step_quantity(selectable_items: list[dict], products_by_code: dict[st
             return
         st.session_state["stock_in_draft"] = {
             "selected_id": selected_id,
+            "plan_key": stock_plan_key(selected_product),
+            "pallet_qty": pallet_qty,
             "mode": mode,
             "qty": int(qty),
             "operator_name": operator_name.strip(),
@@ -3197,6 +3236,7 @@ def _submit_stock_in_request(
         if not operator:
             raise ValueError(t("stock.operator_required"))
 
+        selected_product = checked_stock_plan(settings, selected_product, machine_id, pallet_qty, mode, quantity)
         st.session_state["stock_last_submitted_id"] = request_id
         client = mobile_cloud_client(settings)
         product_code = str(selected_product.get("product_code") or "").strip()
@@ -3258,13 +3298,17 @@ def _stock_step_confirm(settings: MobileCloudSettings, selectable_items: list[di
     selected_id = stock_item_id(selected_product)
     pallet_qty = resolved_pallet_qty(selected_product, products_by_code)
     draft = st.session_state.get("stock_in_draft") or {}
-    if draft.get("selected_id") == selected_id:
-        mode = str(draft.get("mode") or "full_pallet")
-        qty = int(draft.get("qty") or 0)
-        operator_name = str(draft.get("operator_name") or "").strip()
-        note = str(draft.get("note") or "")
-    else:
-        mode, qty, operator_name, note = stock_form_values(selected_id, pallet_qty)
+    if (draft.get("selected_id") != selected_id or draft.get("plan_key") != stock_plan_key(selected_product)
+            or draft.get("pallet_qty") != pallet_qty):
+        st.warning("Plan changed. Review quantity again. / 计划已变化，请重新核对数量。")
+        if st.button(t("stock.back_edit_quantity"), key="stock_back_quantity"):
+            st.session_state["stock_step"] = "quantity"
+            st.rerun()
+        return
+    mode = str(draft.get("mode") or "full_pallet")
+    qty = int(draft.get("qty") or 0)
+    operator_name = str(draft.get("operator_name") or "").strip()
+    note = str(draft.get("note") or "")
     if mode == "full_pallet" and pallet_qty is None:
         st.error(t("stock.no_pallet_qty"))
     try:
@@ -3283,6 +3327,8 @@ def _stock_step_confirm(settings: MobileCloudSettings, selectable_items: list[di
             (t("common.machine"), machine_id),
             (t("stock.confirm_product"), stock_item_label(selected_product)),
             (t("common.mould"), selected_product.get("mould_number") or "-"),
+            ("Schedule / 计划", selected_id),
+            (t("stock.full_pallet_qty"), number_display(pallet_qty) if pallet_qty else "-"),
             (t("stock.request_type"), request_type_label(mode)),
             (t("common.quantity"), qty),
             (t("common.operator"), operator_name or t("common.required")),
@@ -4469,6 +4515,9 @@ def mould_detail_page(settings: MobileCloudSettings) -> None:
 def main() -> None:
     inject_css()
     inject_shared_theme(mobile=True)
+    if not st.session_state.get("_pallet_build_logged"):
+        print("Mobile stock-in source SHA256", hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), flush=True)
+        st.session_state["_pallet_build_logged"] = True
     page = normalize_mobile_page(query_value("page", "stock_in"))
     mobile_language_bar()
     load_cloud_environment()

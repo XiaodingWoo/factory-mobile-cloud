@@ -2820,7 +2820,15 @@ def stock_plan_available(row: dict) -> bool:
 
 
 def load_stock_plans(settings: MobileCloudSettings) -> list[dict]:
-    rows = read_snapshot(mobile_cloud_client(settings), current_handover_token(), "stock_in_plans")
+    # Keep this fixed RPC contract in the rerun script during rolling module updates.
+    from mobile_security import require_token
+    token = require_token(current_handover_token())
+    result = mobile_cloud_client(settings).rpc("mobile_read_snapshot_v33", {
+        "p_session_token": token, "p_dataset": "stock_in_plans"
+    }).execute().data
+    if not isinstance(result, dict) or result.get("ok") is not True or not isinstance(result.get("rows"), list):
+        raise PermissionError("snapshot_not_authorized")
+    rows = result["rows"]
     return [r for r in rows if stock_plan_available(r)]
 
 
